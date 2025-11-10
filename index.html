@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>JS Calculator — Ice</title>
+		<style>
+			:root {
+				--bg: #0b0c10;
+				--surface: #111218;
+				--ink: #e8ecf1;
+				--muted: #b8bec8;
+				--brand: #7c5cff;
+				--ring: rgba(124, 92, 255, 0.35);
+			}
+			* {
+				box-sizing: border-box;
+			}
+			body {
+				margin: 0;
+				background: var(--bg);
+				color: var(--ink);
+				font: 16px/1.6 Inter, system-ui, -apple-system, Segoe UI, Roboto,
+					Helvetica, Arial;
+			}
+			.wrap {
+				min-height: 100vh;
+				display: grid;
+				place-items: center;
+				padding: 24px;
+			}
+			#calc {
+				width: min(420px, 92vw);
+				background: var(--surface);
+				border: 1px solid rgba(255, 255, 255, 0.08);
+				border-radius: 16px;
+				box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+				padding: 16px;
+			}
+			.brand {
+				margin: 0 0 10px;
+				color: var(--muted);
+				font-size: 12px;
+			}
+			#display {
+				min-height: 48px;
+				padding: 8px 12px;
+				border-radius: 10px;
+				background: #0f1117;
+				font-size: 28px;
+				line-height: 1;
+				text-align: right;
+				font-variant-numeric: tabular-nums;
+				word-break: break-all;
+			}
+			.expr {
+				color: var(--muted);
+				font-size: 12px;
+				text-align: right;
+				margin-top: 4px;
+				min-height: 16px;
+			}
+			.grid {
+				display: grid;
+				grid-template-columns: repeat(4, 1fr);
+				gap: 8px;
+				margin-top: 12px;
+			}
+			button {
+				appearance: none;
+				padding: 12px;
+				border-radius: 12px;
+				border: 1px solid rgba(255, 255, 255, 0.14);
+				background: transparent;
+				color: var(--ink);
+				font-weight: 700;
+				cursor: pointer;
+			}
+			button:hover {
+				box-shadow: 0 0 0 6px var(--ring);
+			}
+			.span-2 {
+				grid-column: span 2;
+			}
+			.op {
+				background: linear-gradient(
+					0deg,
+					rgba(124, 92, 255, 0.22),
+					transparent
+				);
+			}
+			.primary {
+				background: linear-gradient(90deg, var(--brand), #00d4ff);
+				border: none;
+			}
+			.danger {
+				background: linear-gradient(0deg, rgba(244, 63, 94, 0.3), transparent);
+			}
+		</style>
+	</head>
+	<body>
+		<div class="wrap">
+			<div id="calc"></div>
+		</div>
+
+		<!-- React 17 UMD -->
+		<script src="https://unpkg.com/react@17/umd/react.production.min.js"></script>
+		<script src="https://unpkg.com/react-dom@17/umd/react-dom.production.min.js"></script>
+		<script src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+
+		<script type="text/babel">
+			const OPS = ["+", "-", "*", "/"];
+
+			function sanitizeExpr(expr) {
+				// keep digits, operators, dots
+				return expr.replace(/[^0-9+\-*/.]/g, "");
+			}
+			function safeEval(expr) {
+				const cleaned = sanitizeExpr(expr).replace(/\.+/g, ".");
+				if (!cleaned) return 0;
+				// remove trailing operators
+				const trimmed = cleaned.replace(/[+\-*/.]+$/, "");
+				try {
+					return Function("return " + trimmed)();
+				} catch (e) {
+					return NaN;
+				}
+			}
+			const roundSmart = (n) => {
+				const r = Math.round(n * 1e12) / 1e12; // good precision
+				return r;
+			};
+
+			function Calculator() {
+				const [display, setDisplay] = React.useState("0");
+				const [expr, setExpr] = React.useState("");
+				const [afterEq, setAfterEq] = React.useState(false);
+
+				const pushNumber = (d) => {
+					if (afterEq) {
+						// start new calculation
+						setExpr("");
+						setDisplay(String(d));
+						setAfterEq(false);
+						return;
+					}
+					// prevent multiple leading zeros
+					if (display === "0" && d === "0") return;
+					if (display === "0" && d !== "0" && !display.includes(".")) {
+						setDisplay(String(d));
+						// if expr ends with number 0 (as segment), replace it
+						if (/(^|[+\-*/])0$/.test(expr))
+							setExpr(expr.replace(/0$/, String(d)));
+						else setExpr(expr + String(d));
+						return;
+					}
+					setDisplay((prev) =>
+						OPS.includes(prev) ? String(d) : prev + String(d)
+					);
+					setExpr((prev) => prev + String(d));
+				};
+
+				const pushDecimal = () => {
+					if (afterEq) {
+						setExpr("");
+						setDisplay("0.");
+						setAfterEq(false);
+						return;
+					}
+					// check current number segment
+					const seg = display;
+					if (OPS.includes(seg)) {
+						// start a new number after operator
+						setExpr((prev) => prev + "0.");
+						setDisplay("0.");
+					} else if (!seg.includes(".")) {
+						setDisplay(seg + ".");
+						setExpr((prev) => prev + ".");
+					}
+				};
+
+				const pushOp = (op) => {
+					if (afterEq) {
+						// continue from result
+						setExpr(display + op);
+						setAfterEq(false);
+						setDisplay(op);
+						return;
+					}
+					setDisplay(op);
+					setExpr((prev) => {
+						if (prev === "" && op === "-") return "-"; // leading negative
+						if (prev === "" && op !== "-") return "";
+
+						// handle consecutive operators
+						if (/[+\-*/]$/.test(prev)) {
+							// if op is '-' and previous is not '-', allow as negative
+							if (op === "-" && !/-$/.test(prev)) return prev + "-";
+							// replace last operator(s) with current op
+							return prev.replace(/[+\-*/]+$/, op);
+						}
+						return prev + op;
+					});
+				};
+
+				const clearAll = () => {
+					setDisplay("0");
+					setExpr("");
+					setAfterEq(false);
+				};
+
+				const equals = () => {
+					// ensure expression ends with a number; if ends with operator, trim
+					let e = expr;
+					if (/[+\-*/.]$/.test(e)) e = e.replace(/[+\-*/.]+$/, "");
+					const val = roundSmart(safeEval(e));
+					const out = (Number.isFinite(val) ? val : 0).toString();
+					setDisplay(out);
+					setExpr(e + "=" + out);
+					setAfterEq(true);
+				};
+
+				return (
+					<div>
+						<p className="brand">JavaScript Calculator • React 17</p>
+						<div id="display">{display}</div>
+						<div className="expr" aria-live="polite">
+							{expr}
+						</div>
+
+						<div className="grid" role="group" aria-label="calculator keys">
+							<button id="clear" className="span-2 danger" onClick={clearAll}>
+								AC
+							</button>
+							<button id="divide" className="op" onClick={() => pushOp("/")}>
+								/
+							</button>
+							<button id="multiply" className="op" onClick={() => pushOp("*")}>
+								×
+							</button>
+
+							<button id="seven" onClick={() => pushNumber(7)}>
+								7
+							</button>
+							<button id="eight" onClick={() => pushNumber(8)}>
+								8
+							</button>
+							<button id="nine" onClick={() => pushNumber(9)}>
+								9
+							</button>
+							<button id="subtract" className="op" onClick={() => pushOp("-")}>
+								-
+							</button>
+
+							<button id="four" onClick={() => pushNumber(4)}>
+								4
+							</button>
+							<button id="five" onClick={() => pushNumber(5)}>
+								5
+							</button>
+							<button id="six" onClick={() => pushNumber(6)}>
+								6
+							</button>
+							<button id="add" className="op" onClick={() => pushOp("+")}>
+								+
+							</button>
+
+							<button id="one" onClick={() => pushNumber(1)}>
+								1
+							</button>
+							<button id="two" onClick={() => pushNumber(2)}>
+								2
+							</button>
+							<button id="three" onClick={() => pushNumber(3)}>
+								3
+							</button>
+							<button id="equals" className="primary" onClick={equals}>
+								=
+							</button>
+
+							<button
+								id="zero"
+								className="span-2"
+								onClick={() => pushNumber(0)}
+							>
+								0
+							</button>
+							<button id="decimal" onClick={pushDecimal}>
+								.
+							</button>
+						</div>
+					</div>
+				);
+			}
+
+			ReactDOM.render(<Calculator />, document.getElementById("calc"));
+		</script>
+
+		<!-- FCC tests -->
+		<script src="https://cdn.freecodecamp.org/testable-projects-fcc/v1/bundle.js"></script>
+	</body>
+</html>
